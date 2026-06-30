@@ -1,0 +1,87 @@
+import requests
+from bs4 import BeautifulSoup
+from collections import Counter
+import datetime
+import asyncio
+from telegram import Bot
+import os
+
+# ===== ТОКЕН БЕРЁМ ИЗ ПЕРЕМЕННОЙ ОКРУЖЕНИЯ (БЕЗОПАСНО!) =====
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+CHAT_ID = os.getenv("CHAT_ID", "8901380788")  # Ваш ID
+
+def parse_mirea_table():
+    url = "https://priem.mirea.ru/accepted-entrants-list/competition?comp_ids=1862638981087239478&edu_level=2&org_unit_id=1484028700495285107&edu_form_id=1"
+    
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+    }
+    
+    try:
+        response = requests.get(url, headers=headers, timeout=10)
+        response.raise_for_status()
+    except requests.RequestException as e:
+        print(f"Ошибка загрузки: {e}")
+        return None
+
+    soup = BeautifulSoup(response.text, 'html.parser')
+    table = soup.find('table')
+    if not table:
+        print("Таблица не найдена")
+        return None
+
+    priorities = []
+    has_consent = 0
+    total_applications = 0
+
+    rows = table.find_all('tr')[1:]
+    
+    for row in rows:
+        cols = row.find_all('td')
+        if len(cols) >= 6:
+            priority_text = cols[2].get_text(strip=True)
+            if priority_text.isdigit():
+                priorities.append(int(priority_text))
+                total_applications += 1
+            
+            consent_text = cols[5].get_text(strip=True)
+            if consent_text.lower() == 'да':
+                has_consent += 1
+
+    priority_counter = Counter(priorities)
+    
+    return {
+        'timestamp': datetime.datetime.now().strftime('%d.%m.%Y %H:%M'),
+        'priority_1': priority_counter.get(1, 0),
+        'priority_2': priority_counter.get(2, 0),
+        'priority_1_to_5': sum(priority_counter[p] for p in range(1, 6)),
+        'total': total_applications,
+        'originals': has_consent
+    }
+
+async def send_summary():
+    stats = parse_mirea_table()
+    
+    if not stats:
+        await bot.send_message(chat_id=CHAT_ID, text="⚠️ Не удалось получить данные с сайта МИРЭА")
+        return
+    
+    message = (
+        f"📊 *Сводка по конкурсу*\n"
+        f"🗓 {stats['timestamp']}\n"
+        f"━━━━━━━━━━━━━━━━━━━━━\n"
+        f"🔹 1-й приоритет: *{stats['priority_1']}*\n"
+        f"🔹 2-й приоритет: *{stats['priority_2']}*\n"
+        f"🔹 1–5 приоритеты: *{stats['priority_1_to_5']}*\n"
+        f"🔹 Всего заявлений: *{stats['total']}*\n"
+        f"🔹 Оригиналов: *{stats['originals']}*\n"
+        f"━━━━━━━━━━━━━━━━━━━━━\n"
+        f"🔄 Обновлено: {stats['timestamp']}"
+    )
+    
+    bot = Bot(token=BOT_TOKEN)
+    await bot.send_message(chat_id=CHAT_ID, text=message, parse_mode='Markdown')
+    print(f"✅ Сводка отправлена: {stats['timestamp']}")
+
+if __name__ == "__main__":
+    asyncio.run(send_summary())
